@@ -150,7 +150,9 @@ class Staff extends BaseController
                 'news_created_at' => $this->request->getPost('created_at') ?: date('Y-m-d H:i:s')
             ]);
         } catch (\Exception $e) {
-            // Error cleanup (optional)
+            if ($coverName) {
+                @unlink(FCPATH . 'uploads/news/covers/' . basename($coverName));
+            }
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON([
                     'status' => 'error',
@@ -158,6 +160,13 @@ class Staff extends BaseController
                 ]);
             }
             return redirect()->back()->withInput()->with('error', 'ไม่สามารถบันทึกข้อมูลได้: ' . $e->getMessage());
+        }
+
+        if (!$newsId) {
+            if ($coverName) {
+                @unlink(FCPATH . 'uploads/news/covers/' . basename($coverName));
+            }
+            return redirect()->back()->withInput()->with('error', 'ไม่สามารถบันทึกข่าวสารได้');
         }
 
         // Handle Gallery Images (Normal, Chunked, or Remote FB URLs)
@@ -170,10 +179,7 @@ class Staff extends BaseController
                     if (!is_dir($targetDir)) mkdir($targetDir, 0777, true);
                     rename($tempPath, $targetDir . $tempName);
                     
-                    $galleryModel->insert([
-                        'gal_news_id' => $newsId,
-                        'gal_image' => $tempName
-                    ]);
+                    $this->saveNewsGalleryImage($galleryModel, $newsId, $tempName);
                 }
             }
         }
@@ -185,10 +191,7 @@ class Staff extends BaseController
                 if (filter_var($gUrl, FILTER_VALIDATE_URL)) {
                     $galFilename = $importer->downloadAndSaveImage($gUrl, 'gallery');
                     if ($galFilename) {
-                        $galleryModel->insert([
-                            'gal_news_id' => $newsId,
-                            'gal_image' => $galFilename
-                        ]);
+                        $this->saveNewsGalleryImage($galleryModel, $newsId, $galFilename);
                     }
                 }
             }
@@ -201,10 +204,7 @@ class Staff extends BaseController
                     $newName = $img->getRandomName();
                     $img->move(FCPATH . 'uploads/news/gallery/', $newName);
                     
-                    $galleryModel->insert([
-                        'gal_news_id' => $newsId,
-                        'gal_image' => $newName
-                    ]);
+                    $this->saveNewsGalleryImage($galleryModel, $newsId, $newName);
                 }
             }
         }
@@ -233,6 +233,45 @@ class Staff extends BaseController
                   ->save($path, 80);
         } catch (\Exception $e) {
             log_message('error', 'Image processing failed: ' . $e->getMessage());
+        }
+    }
+
+    /** Save a gallery row and remove its file if the database insert fails. */
+    private function saveNewsGalleryImage(\App\Models\NewsGalleryModel $galleryModel, int $newsId, string $filename): bool
+    {
+        $safeFilename = basename($filename);
+
+        try {
+            $inserted = $galleryModel->insert([
+                'gal_news_id' => $newsId,
+                'gal_image' => $safeFilename
+            ]);
+        } catch (\Throwable $e) {
+            $this->deleteNewsImageFiles($safeFilename);
+            log_message('error', 'News gallery record insert failed; removed uploaded file: ' . $safeFilename);
+            return false;
+        }
+
+        if ($inserted === false) {
+            $this->deleteNewsImageFiles($safeFilename);
+            log_message('error', 'News gallery record insert failed; removed uploaded file: ' . $safeFilename);
+            return false;
+        }
+
+        return true;
+    }
+
+    private function deleteNewsImageFiles(string $filename): void
+    {
+        $safeFilename = basename($filename);
+        foreach ([
+            FCPATH . 'uploads/news/gallery/' . $safeFilename,
+            FCPATH . 'uploads/news/temp/' . $safeFilename,
+            WRITEPATH . 'uploads/temp/' . $safeFilename,
+        ] as $filePath) {
+            if (is_file($filePath)) {
+                @unlink($filePath);
+            }
         }
     }
 
@@ -354,7 +393,7 @@ class Staff extends BaseController
                     if (!is_dir($targetDir)) mkdir($targetDir, 0777, true);
                     rename($tempPath, $targetDir . $tempName);
                     
-                    $galleryModel->insert(['gal_news_id' => $id, 'gal_image' => $tempName]);
+                    $this->saveNewsGalleryImage($galleryModel, $id, $tempName);
                 }
             }
         }
@@ -366,7 +405,7 @@ class Staff extends BaseController
                     $newName = $img->getRandomName();
                     $img->move(FCPATH . 'uploads/news/gallery/', $newName);
                     
-                    $galleryModel->insert(['gal_news_id' => $id, 'gal_image' => $newName]);
+                    $this->saveNewsGalleryImage($galleryModel, $id, $newName);
                 }
             }
         }
@@ -535,9 +574,22 @@ class Staff extends BaseController
                 'news_created_at' => $createdAt
             ]);
         } catch (\Exception $e) {
+            if ($coverFilename) {
+                @unlink(FCPATH . 'uploads/news/covers/' . basename($coverFilename));
+            }
             return $this->response->setJSON([
                 'status' => 'error',
                 'message' => 'ไม่สามารถบันทึกข่าวสารได้: ' . $e->getMessage()
+            ]);
+        }
+
+        if (!$newsId) {
+            if ($coverFilename) {
+                @unlink(FCPATH . 'uploads/news/covers/' . basename($coverFilename));
+            }
+            return $this->response->setJSON([
+                'status' => 'error',
+                'message' => 'ไม่สามารถบันทึกข่าวสารได้'
             ]);
         }
 
@@ -552,11 +604,9 @@ class Staff extends BaseController
                 $tempPath = FCPATH . 'uploads/news/temp/' . $gLocal;
                 if (file_exists($tempPath)) {
                     rename($tempPath, $targetDir . $gLocal);
-                    $galleryModel->insert([
-                        'gal_news_id' => $newsId,
-                        'gal_image' => $gLocal
-                    ]);
-                    $savedGalleryCount++;
+                    if ($this->saveNewsGalleryImage($galleryModel, $newsId, $gLocal)) {
+                        $savedGalleryCount++;
+                    }
                 }
             }
         }
@@ -566,11 +616,9 @@ class Staff extends BaseController
                 if (filter_var($gUrl, FILTER_VALIDATE_URL)) {
                     $galFilename = $importer->downloadAndSaveImage($gUrl, 'gallery');
                     if ($galFilename) {
-                        $galleryModel->insert([
-                            'gal_news_id' => $newsId,
-                            'gal_image' => $galFilename
-                        ]);
-                        $savedGalleryCount++;
+                        if ($this->saveNewsGalleryImage($galleryModel, $newsId, $galFilename)) {
+                            $savedGalleryCount++;
+                        }
                     }
                 }
             }

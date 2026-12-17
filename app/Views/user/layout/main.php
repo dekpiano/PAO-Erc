@@ -140,6 +140,11 @@
                                 <i data-lucide="trophy" class="w-4 h-4 text-emerald-600"></i>
                                 <span>กีฬา อบจ.นครสวรรค์ เกมส์</span>
                             </a>
+                            <a href="https://erc.nsnpao.go.th/anuban-paogames/" target="_blank" rel="noopener noreferrer"
+                                class="flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-blue-600 rounded-xl transition-colors">
+                                <i data-lucide="puzzle" class="w-4 h-4 text-pink-500"></i>
+                                <span>กีฬาอนุบาล อบจ. เกมส์</span>
+                            </a>
                             <a href="<?= base_url('forms') ?>"
                                 class="flex items-center gap-2.5 px-4 py-2.5 text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-blue-600 rounded-xl transition-colors">
                                 <i data-lucide="file-check-2" class="w-4 h-4 text-blue-500"></i>
@@ -201,6 +206,14 @@
                         <span class="flex items-center gap-2">
                             <i data-lucide="trophy" class="w-4 h-4 text-amber-500"></i>
                             <span>กีฬา อบจ.นครสวรรค์ เกมส์</span>
+                        </span>
+                        <i data-lucide="chevron-right" class="w-5 h-5 text-slate-300"></i>
+                    </a>
+                    <a href="https://erc.nsnpao.go.th/anuban-paogames/" target="_blank" rel="noopener noreferrer"
+                        class="text-lg font-bold text-pink-700 flex items-center justify-between">
+                        <span class="flex items-center gap-2">
+                            <i data-lucide="puzzle" class="w-4 h-4 text-pink-500"></i>
+                            <span>กีฬาอนุบาล อบจ. เกมส์</span>
                         </span>
                         <i data-lucide="chevron-right" class="w-5 h-5 text-slate-300"></i>
                     </a>

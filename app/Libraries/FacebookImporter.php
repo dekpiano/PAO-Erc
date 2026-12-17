@@ -30,11 +30,9 @@ class FacebookImporter
         $settingsModel = new SettingsModel();
         $accessToken = $settingsModel->getVal('facebook_access_token') ?? $settingsModel->getVal('facebook_app_token');
 
+        $apiResult = ['success' => false];
         if (!empty($accessToken)) {
             $apiResult = $this->fetchFromGraphApi($cleanUrl, $accessToken);
-            if ($apiResult['success'] && !empty($apiResult['data']['content'])) {
-                return $apiResult;
-            }
         }
 
         // 2. Fetch HTML from multiple public endpoints to capture all attachments & full text
@@ -67,8 +65,22 @@ class FacebookImporter
         if (!empty($allHtml)) {
             $result = $this->extractDeepPostData($allHtml, $cleanUrl);
             if ($result['success']) {
+                // The oEmbed response is often better for text, while the public
+                // page HTML exposes the post photos. Keep both sources so using
+                // an access token does not bypass gallery extraction.
+                if ($apiResult['success'] && !empty($apiResult['data']['content'])) {
+                    foreach (['title', 'content', 'raw_content', 'created_at'] as $field) {
+                        if (!empty($apiResult['data'][$field])) {
+                            $result['data'][$field] = $apiResult['data'][$field];
+                        }
+                    }
+                }
                 return $result;
             }
+        }
+
+        if ($apiResult['success']) {
+            return $apiResult;
         }
 
         return [
@@ -454,8 +466,8 @@ class FacebookImporter
             }
         }
 
-        // 2. All <img> tags in HTML (scaledImageFitWidth, img, etc.)
-        if (preg_match_all('/<img[^>]+src=["\']([^"\']+)["\']/is', $html, $imgTagMatches)) {
+        // Facebook may lazy-load album photos into data-src instead of src.
+        if (preg_match_all('/<img[^>]+(?:src|data-src)=["\']([^"\']+)["\']/is', $html, $imgTagMatches)) {
             foreach ($imgTagMatches[1] as $rawSrc) {
                 if (strpos($rawSrc, 'fbcdn.net') !== false || strpos($rawSrc, 'facebook.com') !== false) {
                     $clean = $this->cleanImageUrl($rawSrc);
@@ -472,8 +484,11 @@ class FacebookImporter
             }
         }
 
-        // 4. Regex match any direct scontent / fbcdn image URLs in scripts
-        if (preg_match_all('/https:\/\/[^"\'\s<>]*(?:fbcdn\.net|facebook\.com)\/[^"\'\s<>]+\.(?:jpg|jpeg|png|webp)[^"\'\s<>]*/i', $html, $rawMatches)) {
+        // Facebook serializes some URLs with escaped slashes, and not every CDN
+        // photo URL has a recognizable file extension. Match the CDN path first;
+        // cleanImageUrl() and the image downloader validate each candidate later.
+        $searchableHtml = str_replace('\\/', '/', $html);
+        if (preg_match_all('/https:\/\/[^"\'\s<>]*(?:fbcdn\.net|facebook\.com)\/[^"\'\s<>]+/i', $searchableHtml, $rawMatches)) {
             foreach ($rawMatches[0] as $match) {
                 $clean = $this->cleanImageUrl($match);
                 if ($clean) $rawImagePool[] = $clean;
@@ -533,7 +548,7 @@ class FacebookImporter
                 $uniquePhotos[] = $img;
             }
 
-            if (count($uniquePhotos) >= 120) break;
+            if (count($uniquePhotos) >= 5) break;
         }
 
         return $uniquePhotos;
@@ -690,6 +705,23 @@ class FacebookImporter
      * @return array Array of ['remote' => ..., 'local_file' => ..., 'local_url' => ...]
      */
     public function downloadImagesParallel(array $imageUrls, string $targetSubdir = 'temp'): array
+    {
+        if (empty($imageUrls)) {
+            return [];
+        }
+
+        // Keep concurrent memory and connection usage bounded when a post has
+        // many photos, while still allowing the importer to handle large sets.
+        $results = [];
+        foreach (array_chunk($imageUrls, 20) as $imageBatch) {
+            $results = array_merge($results, $this->downloadImageBatch($imageBatch, $targetSubdir));
+        }
+
+        return $results;
+    }
+
+    /** Download one bounded batch of images concurrently. */
+    private function downloadImageBatch(array $imageUrls, string $targetSubdir): array
     {
         if (empty($imageUrls)) {
             return [];
